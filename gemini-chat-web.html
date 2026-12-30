@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #fff; color: #111; font-size: 17px; }
+  h1 { font-size: 22px; margin: 4px 0 8px; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  button { font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid #999; background: #eee; cursor: pointer; }
+  button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+  #settings { background: #f2f2f2; padding: 12px; border-radius: 8px; margin-bottom: 10px; }
+  #settings input { width: 100%; font-size: 16px; padding: 10px; margin: 8px 0; }
+  #messages { border: 1px solid #ddd; border-radius: 8px; padding: 10px; min-height: 260px; max-height: 55vh; overflow-y: auto; margin-bottom: 10px; }
+  .msg { padding: 10px; border-radius: 8px; margin-bottom: 10px; white-space: pre-wrap; line-height: 1.45; }
+  .user { background: #d6eaf8; }
+  .model { background: #f2f2f2; }
+  .error { background: #fdecea; }
+  #typing { display: none; color: #555; margin-bottom: 8px; }
+  select { font-size: 16px; padding: 8px; width: 100%; margin-bottom: 8px; }
+  #prompts { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+  #prompts button { white-space: nowrap; }
+  #input { flex: 1; font-size: 17px; padding: 10px; border: 1px solid #999; border-radius: 8px; }
+  small { color: #555; }
+</style>
+</head>
+<body>
+<h1>Gemini Chat</h1>
+
+<div class="row">
+  <button id="settingsBtn" type="button">API key</button>
+  <button id="clearBtn" type="button">Clear chat</button>
+</div>
+
+<div id="settings">
+  <strong>Your Gemini API key</strong><br>
+  <small>Paste your free key here. It is saved only in this browser on this phone, and is sent only to Google's Gemini API. Get a free key at <a href="https://aistudio.google.com" target="_blank" rel="noopener">Google AI Studio</a> — sign in, then “Get API key”.</small>
+  <input id="apiKey" type="password" placeholder="Paste Gemini API key" autocomplete="off">
+  <button id="saveKey" class="primary" type="button">Save key</button>
+  <span id="keyStatus"></span>
+</div>
+
+<div id="messages"></div>
+<div id="typing">Gemini is typing…</div>
+
+<strong>Quick prompts — tap one, edit it, then send:</strong>
+<select id="category"></select>
+<div id="prompts"></div>
+
+<div class="row">
+  <input id="input" type="text" placeholder="Type your question…" autocomplete="off">
+  <button id="send" class="primary" type="button">Send</button>
+</div>
+<p><small>Model: gemini-2.5-flash. Your key and chat stay on this device.</small></p>
+
+<script>
+const MODEL = "gemini-2.5-flash";
+const PROMPTS = {
+  "Everyday": [
+    "What are the 3 most important things I should do today, and in what order?",
+    "Summarise this in simple words: [paste text]",
+    "Help me make a decision — list the pros and cons of [choice]",
+    "Explain this like I'm 10 years old: [topic]",
+    "What questions should I ask before I agree to this?"
+  ],
+  "Health": [
+    "What are the warning signs I should not ignore for [symptom]?",
+    "Help me plan a simple healthy week of meals on a budget",
+    "What should I ask my doctor at my next appointment about [condition]?"
+  ],
+  "Money": [
+    "Explain this investment in simple words — what are the risks?",
+    "Help me make a monthly budget for [income] and my usual bills",
+    "Is this a good deal, or am I missing a hidden cost? [paste details]"
+  ],
+  "Work": [
+    "Help me write a short, polite email to my manager about [topic]",
+    "How do I explain a mistake at work and fix it?",
+    "Help me prepare for a job interview for [role]"
+  ],
+  "Pakistan / travel": [
+    "What documents do I need to travel from the UK to Pakistan?",
+    "Help me plan a trip to Multan — flights, what to pack, what to expect",
+    "Translate this to Urdu, in simple everyday words: [text]"
+  ],
+  "Learning / ideas": [
+    "Teach me one useful thing about [topic] in 2 minutes",
+    "Give me 5 ideas for [project / story / business]",
+    "Quiz me with 5 questions about [topic], one at a time"
+  ]
+};
+
+const messagesEl = document.getElementById("messages");
+const inputEl = document.getElementById("input");
+const typingEl = document.getElementById("typing");
+let history = JSON.parse(localStorage.getItem("gemini_chat_history") || "[]");
+
+function saveHistory() { localStorage.setItem("gemini_chat_history", JSON.stringify(history)); }
+
+function addMsg(role, text, cls) {
+  const div = document.createElement("div");
+  div.className = "msg " + (cls || role);
+  div.textContent = (role === "user" ? "You: " : role === "model" ? "Gemini: " : "") + text;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function renderHistory() {
+  messagesEl.innerHTML = "";
+  if (!history.length) {
+    addMsg("model", "Hello! I'm Gemini. Tap a quick prompt below, edit it if you need to, then press Send — or just type your own question.");
+  } else {
+    history.forEach(m => addMsg(m.role, m.text));
+  }
+}
+
+// Categories + prompt chips
+const catEl = document.getElementById("category");
+Object.keys(PROMPTS).forEach(c => {
+  const o = document.createElement("option"); o.textContent = c; catEl.appendChild(o);
+});
+function renderPrompts() {
+  const box = document.getElementById("prompts");
+  box.innerHTML = "";
+  PROMPTS[catEl.value].forEach(p => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = p;
+    b.onclick = () => { inputEl.value = p; inputEl.focus(); };
+    box.appendChild(b);
+  });
+}
+catEl.onchange = renderPrompts;
+renderPrompts();
+
+// API key
+const keyInput = document.getElementById("apiKey");
+const keyStatus = document.getElementById("keyStatus");
+keyInput.value = localStorage.getItem("gemini_api_key") || "";
+function updateKeyStatus() {
+  keyStatus.textContent = localStorage.getItem("gemini_api_key") ? " ✓ Key saved on this phone." : " No key saved yet.";
+}
+updateKeyStatus();
+document.getElementById("saveKey").onclick = () => {
+  const k = keyInput.value.trim();
+  if (k) localStorage.setItem("gemini_api_key", k); else localStorage.removeItem("gemini_api_key");
+  updateKeyStatus();
+  if (k) document.getElementById("settings").style.display = "none";
+};
+document.getElementById("settingsBtn").onclick = () => {
+  const s = document.getElementById("settings");
+  s.style.display = s.style.display === "none" ? "block" : "none";
+};
+if (!localStorage.getItem("gemini_api_key")) document.getElementById("settings").style.display = "block";
+else document.getElementById("settings").style.display = "none";
+
+document.getElementById("clearBtn").onclick = () => {
+  history = []; saveHistory(); renderHistory();
+};
+
+async function send() {
+  const text = inputEl.value.trim();
+  if (!text) return;
+  const key = localStorage.getItem("gemini_api_key") || "";
+  if (!key) {
+    addMsg("model", "Please add your Gemini API key first — tap “API key” at the top. You can get a free key from Google AI Studio (aistudio.google.com).", "error");
+    document.getElementById("settings").style.display = "block";
+    return;
+  }
+  inputEl.value = "";
+  history.push({ role: "user", text }); addMsg("user", text); saveHistory();
+  typingEl.style.display = "block";
+  try {
+    const contents = history.slice(-12).map(m => ({
+      role: m.role, parts: [{ text: m.text }]
+    }));
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent?key=" + encodeURIComponent(key),
+      { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents }) }
+    );
+    const data = await res.json();
+    typingEl.style.display = "none";
+    if (!res.ok) {
+      const msg = (data.error && data.error.message) || "";
+      const reply = (res.status === 400 || res.status === 403)
+        ? "That API key didn't work (error " + res.status + "). Please check the key you pasted — tap “API key” at the top to re-enter it. " + msg
+        : "Sorry, Gemini returned an error (" + res.status + "). Please try again. " + msg;
+      history.push({ role: "model", text: reply }); addMsg("model", reply, "error"); saveHistory();
+      return;
+    }
+    const reply = data.candidates[0].content.parts[0].text;
+    history.push({ role: "model", text: reply }); addMsg("model", reply); saveHistory();
+  } catch (e) {
+    typingEl.style.display = "none";
+    const reply = "No internet connection, or Gemini couldn't be reached. Please check your Wi-Fi or mobile data and try again.";
+    history.push({ role: "model", text: reply }); addMsg("model", reply, "error"); saveHistory();
+  }
+}
+
+document.getElementById("send").onclick = send;
+inputEl.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+renderHistory();
+</script>
+</body>
+</html>
